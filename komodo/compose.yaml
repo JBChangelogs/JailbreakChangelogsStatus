@@ -5,6 +5,7 @@ name: status-page
 services:
   status:
     image: status-page:local
+    pull_policy: build
     build:
       context: ..
       dockerfile: komodo/Dockerfile
