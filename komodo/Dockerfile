@@ -1,0 +1,16 @@
+FROM node:24-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+ARG VITE_SITE_URL
+ARG VITE_STATUS_API_URL
+ARG VITE_INVENTORIES_API_URL
+ENV VITE_SITE_URL=$VITE_SITE_URL \
+    VITE_STATUS_API_URL=$VITE_STATUS_API_URL \
+    VITE_INVENTORIES_API_URL=$VITE_INVENTORIES_API_URL
+RUN npm run build
+
+FROM nginx:alpine
+COPY komodo/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html

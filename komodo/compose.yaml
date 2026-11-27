@@ -1,0 +1,18 @@
+# Komodo stack (server-1). Build-time settings come from the stack's
+# environment in Komodo, written to .env in this directory on deploy.
+name: status-page
+
+services:
+  status:
+    image: status-page:local
+    build:
+      context: ..
+      dockerfile: komodo/Dockerfile
+      args:
+        VITE_SITE_URL: ${VITE_SITE_URL}
+        VITE_STATUS_API_URL: ${VITE_STATUS_API_URL}
+        VITE_INVENTORIES_API_URL: ${VITE_INVENTORIES_API_URL}
+    container_name: status-page
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8180:8080"
