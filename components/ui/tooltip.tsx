@@ -5,12 +5,14 @@ import { cn } from "@/lib/utils";
 
 function TooltipProvider({
   delayDuration = 0,
+  disableHoverableContent = true,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"
       delayDuration={delayDuration}
+      disableHoverableContent={disableHoverableContent}
       {...props}
     />
   );
@@ -44,14 +46,14 @@ function TooltipContent({
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
-          "bg-secondary-bg/55 text-primary-text border-border-card animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-[10001] rounded-lg border px-3 py-2 text-xs font-medium backdrop-blur-3xl",
+          "bg-tertiary-bg text-primary-text border-border-primary animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 z-[10001] rounded-lg border px-3 py-2 text-xs font-medium shadow-[0_8px_24px_-8px_rgb(0_0_0/0.45)] motion-reduce:animate-none",
           className,
         )}
         {...props}
       >
         {children}
         <TooltipPrimitive.Arrow
-          className="fill-border-primary"
+          className="fill-tertiary-bg"
           width={11}
           height={5}
         />

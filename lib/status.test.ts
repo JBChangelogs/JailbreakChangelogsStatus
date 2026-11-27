@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeMaintenance, currentStatus, formatMsg, formatUptime, groupMonitors, overallStatus, padBeats, type Heartbeat, type Monitor } from "./status.ts";
+import { activeMaintenance, averageUptime, currentStatus, formatDuration, formatMsg, formatUptime, groupMonitors, overallStatus, padBeats, redact, runAt, statusSince, uptimeWindows, type Heartbeat, type Monitor } from "./status.ts";
 
 const beat = (status: Heartbeat["status"], health: Heartbeat["health"] = ""): Heartbeat => ({
   status, health, time: "2026-10-04T17:30:41.288+00:00", msg: "", ping: 50,
@@ -44,7 +44,7 @@ test("check messages are tidied for display", () => {
   assert.deepEqual(formatMsg("200 - OK"), { scope: null, text: "200 - OK" });
   assert.deepEqual(formatMsg("all 2 replicas ok"), { scope: null, text: "All 2 replicas ok" });
   assert.deepEqual(formatMsg("Under maintenance: Database upgrade"), { scope: "Under maintenance", text: "Database upgrade" });
-  assert.deepEqual(formatMsg("down: https://x.io:8080 timed out"), { scope: null, text: "https://x.io:8080 timed out" });
+  assert.deepEqual(formatMsg("down: https://x.io:8080 timed out"), { scope: null, text: "Timed out" });
 });
 
 test("padding and formatting", () => {
@@ -55,4 +55,36 @@ test("padding and formatting", () => {
   assert.equal(padBeats(Array(120).fill(beat(1))).length, 100);
   assert.equal(formatUptime(0.99871), "99.87%");
   assert.equal(formatUptime(null), "—");
+});
+
+test("internals are redacted from messages", () => {
+  assert.equal(redact("4/4 replicas not ok - 104.21.64.31"), "4/4 replicas not ok");
+  assert.equal(redact("[Errno 101] Network is unreachable"), "Network is unreachable");
+  assert.equal(redact("connect to api.railway.internal failed"), "connect to failed");
+  assert.equal(redact("refused by db.example.com:5432"), "refused by");
+  assert.equal(redact("fe80::1 and 2001:db8:0:0:0:0:2:1 down"), "and down");
+  assert.equal(redact("missing /var/lib/app/data.json"), "missing");
+  assert.equal(redact("HTTPSConnectionPool(host='x', port=443): Max retries"), "Connection error");
+  assert.equal(redact("all 2 replicas ok"), "all 2 replicas ok");
+  assert.equal(redact("200 - OK"), "200 - OK");
+});
+
+test("durations and status runs", () => {
+  assert.equal(formatDuration(42_000), "42s");
+  assert.equal(formatDuration(12 * 60_000), "12m");
+  assert.equal(formatDuration(3 * 3_600_000 + 5 * 60_000), "3h 5m");
+  assert.equal(formatDuration(2 * 86_400_000 + 4 * 3_600_000), "2d 4h");
+  const at = (status: Heartbeat["status"], min: number): Heartbeat => ({ ...beat(status), time: `2026-11-27T05:${String(min).padStart(2, "0")}:00Z` });
+  const beats = [at(1, 0), at(0, 1), at(0, 2), at(1, 3)];
+  assert.deepEqual(runAt(beats, 2), { first: 1, start: beats[1].time, end: beats[3].time });
+  assert.deepEqual(statusSince(mon(1, beats.slice(0, 3))), { time: beats[1].time, exact: true });
+  assert.deepEqual(statusSince(mon(1, [at(0, 1), at(0, 2)])), { time: beats[1].time, exact: false });
+  assert.deepEqual(statusSince({ ...mon(1, beats), since: "x" }), { time: "x", exact: true });
+});
+
+test("uptime windows fall back to uptime24h and average per window", () => {
+  assert.deepEqual(uptimeWindows(mon(1, [])).map((w) => [w.key, w.value]), [["24h", 1]]);
+  const a = { ...mon(1, []), uptime: { "24h": 1, "7d": 0.9 } };
+  const b = { ...mon(2, []), uptime: { "24h": 0.5, "7d": null } };
+  assert.deepEqual(uptimeWindows(averageUptime([a, b])).map((w) => [w.key, w.value]), [["24h", 0.75], ["7d", 0.9]]);
 });

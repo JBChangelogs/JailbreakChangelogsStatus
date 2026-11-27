@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  STATUS_LABEL, activeMaintenance, currentStatus, formatMsg, groupMonitors, formatUptime, latest, overallStatus, padBeats,
-  type BeatStatus, type Heartbeat, type Maintenance, type Monitor, type Overall,
+  STATUS_LABEL, activeMaintenance, averageUptime, currentStatus, formatDuration, formatMsg, groupMonitors, formatUptime, latest,
+  overallStatus, padBeats, runAt, statusSince, uptimeWindows,
+  type BeatStatus, type Heartbeat, type Maintenance, type Monitor, type Overall, type Replicas, type UptimeWindow,
 } from "@/lib/status";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 const STATUS_URL = import.meta.env.VITE_STATUS_API_URL!;
 const INVENTORIES_URL = import.meta.env.VITE_INVENTORIES_API_URL;
@@ -29,7 +31,8 @@ const BANNER: Record<Overall, { text: string; tone: string }> = {
   operational: { text: "All systems operational", tone: "border-status-success/50 bg-status-success/15 [--dot:var(--color-status-success)]" },
 };
 
-const timeShort = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const CLOCK = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+const timeShort = (iso: string) => CLOCK.format(new Date(iso));
 const dateTime = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const pingText = (ping: number | null) => (ping === null ? "no response" : `${ping} ms`);
 
@@ -132,7 +135,7 @@ export default function StatusPage() {
         </p>
       ) : (
         <>
-          <Banner overall={overallStatus(monitors)} />
+          <Banner monitors={monitors} />
           {activeMaintenance(monitors).map(({ window, names }) => (
             <MaintenanceCard key={window.id} window={window} names={names} />
           ))}
@@ -146,7 +149,7 @@ export default function StatusPage() {
   );
 }
 
-function LastUpdated({ at }: { at: number }) {
+function useNow() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const tick = () => {
@@ -159,6 +162,25 @@ function LastUpdated({ at }: { at: number }) {
       document.removeEventListener("visibilitychange", tick);
     };
   }, []);
+  return now;
+}
+
+/** Live "for 12m" text for how long a monitor has been in its current state. */
+function useSince(m: Monitor) {
+  const now = useNow();
+  const since = statusSince(m);
+  if (!since) return null;
+  const span = formatDuration(now - new Date(since.time).getTime());
+  return { text: since.exact ? span : `over ${span}`, title: `Since ${dateTime(since.time)}` };
+}
+
+const isIssue = (m: Monitor) => {
+  const s = currentStatus(m);
+  return s === 0 || s === 2 || (s === 1 && (latest(m)?.health === "degraded" || latest(m)?.health === "down"));
+};
+
+function LastUpdated({ at }: { at: number }) {
+  const now = useNow();
   const secs = Math.floor(Math.max(0, now - at) / 1000);
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   const unit: Intl.RelativeTimeFormatUnit = secs < 60 ? "second" : secs < 3_600 ? "minute" : secs < 86_400 ? "hour" : "day";
@@ -175,13 +197,40 @@ function LastUpdated({ at }: { at: number }) {
   );
 }
 
-function Banner({ overall }: { overall: Overall }) {
-  const { text, tone } = BANNER[overall];
+function Banner({ monitors }: { monitors: Monitor[] }) {
+  const { text, tone } = BANNER[overallStatus(monitors)];
+  const issues = monitors.filter(isIssue);
   return (
-    <div role="status" className={`flex items-center gap-3 rounded-xl border px-5 py-4 ${tone}`}>
-      <PulseDot className="size-3" color="bg-(--dot)" />
-      <p className="text-lg font-semibold">{text}</p>
+    <div role="status" className={`rounded-xl border px-5 py-4 ${tone}`}>
+      <div className="flex items-center gap-3">
+        <PulseDot className="size-3" color="bg-(--dot)" />
+        <p className="text-lg font-semibold">{text}</p>
+      </div>
+      {issues.length > 0 && (
+        <ul className="mt-2 ml-6 space-y-0.5 text-sm">
+          {issues.map((m) => <IssueLine key={m.id} monitor={m} />)}
+        </ul>
+      )}
     </div>
+  );
+}
+
+const stateWord = (m: Monitor) => {
+  const s = currentStatus(m);
+  return s === 1 ? latest(m)!.health : s === null ? "" : STATUS_LABEL[s].toLowerCase();
+};
+
+function IssueLine({ monitor: m }: { monitor: Monitor }) {
+  const since = useSince(m);
+  const exactStatus = currentStatus(m) !== 1;
+  return (
+    <li>
+      <span className="font-medium">{m.name}</span>{" "}
+      <span className="text-secondary-text">
+        {stateWord(m)}
+        {exactStatus && since && <> for <span className="tabular-nums" title={since.title}>{since.text}</span></>}
+      </span>
+    </li>
   );
 }
 
@@ -219,32 +268,39 @@ function StatusPill({ status }: { status: BeatStatus | null }) {
 }
 
 function MonitorGroup({ name, monitors, botCounts }: { name: string; monitors: Monitor[]; botCounts: BotCounts }) {
-  const [open, setOpen] = useState(false);
-  const uptimes = monitors.flatMap((m) => m.uptime24h === null ? [] : [m.uptime24h]);
-  const uptime = uptimes.length ? uptimes.reduce((sum, value) => sum + value, 0) / uptimes.length : null;
+  const issues = monitors.filter(isIssue).length;
+  const anyDown = monitors.some((m) => currentStatus(m) === 0);
+  const hasIssues = issues > 0;
+  const [open, setOpen] = useState(hasIssues);
+  useEffect(() => {
+    if (hasIssues) setOpen(true);
+  }, [hasIssues]);
   return (
     <section className="border-border-card bg-secondary-bg relative mt-4 overflow-clip rounded-xl border shadow-[0_2px_8px_-4px_var(--color-border-card)]" aria-label={name}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="bg-primary-bg hover:bg-tertiary-bg/50 focus-visible:ring-link relative z-20 flex w-full cursor-pointer select-none items-start gap-2 overflow-clip rounded-xl p-3 text-left shadow-[0_1px_4px_-2px_var(--color-border-card)] transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none motion-reduce:transition-none sm:gap-3 sm:p-4"
-      >
-        <span className="shrink-0 p-1">
-          <svg className={`text-secondary-text size-3 transition-transform duration-300 motion-reduce:transition-none ${open ? "rotate-0" : "-rotate-90"}`} viewBox="0 0 12 12" fill="none" aria-hidden>
-            <path d="M1.75 4.25 6 8.5l4.25-4.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <span className="text-primary-text min-w-0 flex-1 text-sm leading-tight font-semibold sm:text-base">{name}</span>
-          <span className="flex shrink-0 items-center gap-2">
-            <GroupHeartbeat monitors={monitors} />
-            <span className="text-secondary-text whitespace-nowrap text-sm leading-tight tabular-nums sm:text-base">
-              <span className="font-medium">{formatUptime(uptime)}</span> uptime
-            </span>
+      <div className="bg-primary-bg has-[button:hover]:bg-tertiary-bg/50 relative z-20 flex items-center rounded-xl shadow-[0_1px_4px_-2px_var(--color-border-card)] transition-colors duration-200 motion-reduce:transition-none">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="focus-visible:ring-link flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-xl p-3 text-left focus-visible:ring-2 focus-visible:outline-none sm:gap-3 sm:p-4"
+        >
+          <span className="shrink-0 p-1">
+            <svg className={`text-secondary-text size-3 transition-transform duration-300 motion-reduce:transition-none ${open ? "rotate-0" : "-rotate-90"}`} viewBox="0 0 12 12" fill="none" aria-hidden>
+              <path d="M1.75 4.25 6 8.5l4.25-4.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </span>
+          <span className="text-primary-text min-w-0 truncate text-sm leading-tight font-semibold sm:text-base">{name}</span>
+          {issues > 0 && (
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-medium ${anyDown ? "bg-status-error/15 text-status-error" : "bg-status-warning/15 text-status-warning"}`}>
+              {issues} {issues === 1 ? "issue" : "issues"}
+            </span>
+          )}
+          <span className="ml-auto"><GroupHeartbeat monitors={monitors} /></span>
+        </button>
+        <span className="text-secondary-text shrink-0 pr-3 text-sm leading-tight whitespace-nowrap sm:pr-4 sm:text-base">
+          <UptimeBadge source={averageUptime(monitors)} title={`${name} uptime`} /> uptime
         </span>
-      </button>
+      </div>
       <div className={`grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${open ? "grid-rows-[0fr]" : "grid-rows-[1fr]"}`} aria-hidden="true">
         <div className="min-h-0 overflow-clip">
           <div className={`flex flex-col px-2 pb-2 transition-[opacity,filter,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${open ? "translate-y-1 opacity-0 blur-[3px]" : "translate-y-0 opacity-100 blur-0"}`}>
@@ -276,26 +332,93 @@ function MonitorGroup({ name, monitors, botCounts }: { name: string; monitors: M
 function MonitorRow({ monitor: m, botCount }: { monitor: Monitor; botCount?: number }) {
   const last = latest(m);
   const health = last?.health;
+  const status = currentStatus(m);
+  const since = useSince(m);
+  const replicas = m.replicas ?? last?.replicas;
   return (
     <li className="px-5 py-4 sm:px-7">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 items-center gap-2">
-          <h4 className="truncate font-medium">{m.name}</h4>
-          {health && health !== "ok" && (
+          <h3 className="truncate font-medium">{m.name}</h3>
+          {health && health !== "ok" && status === 1 && (
             <span className={`rounded px-1.5 py-0.5 text-xs font-medium capitalize ${health === "down" ? "bg-status-error/15 text-status-error" : "bg-status-warning/15 text-status-warning"}`}>
               {health}
             </span>
           )}
         </div>
-        <div className="text-secondary-text flex items-center gap-3 text-sm tabular-nums">
+        <div className="text-secondary-text flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums">
           {botCount !== undefined && <span>{botCount} {botCount === 1 ? "bot" : "bots"} online</span>}
+          {replicas && <ReplicaCount replicas={replicas} />}
           {last?.ping != null && <span>{last.ping} ms</span>}
-          <span title="Uptime over the last 24 hours">{formatUptime(m.uptime24h)}</span>
-          <StatusPill status={currentStatus(m)} />
+          <UptimeBadge source={m} title={`${m.name} uptime`} />
+          <StatusPill status={status} />
+          {status !== 1 && status !== null && since && (
+            <span className={status === 0 ? "text-status-error" : undefined} title={since.title}>for {since.text}</span>
+          )}
         </div>
       </div>
       <HeartbeatBar beats={m.heartbeats} />
     </li>
+  );
+}
+
+function ReplicaCount({ replicas: { healthy, total } }: { replicas: Replicas }) {
+  return (
+    <span className={healthy < total ? (healthy === 0 ? "text-status-error" : "text-status-warning") : undefined}>
+      {healthy}/{total} replicas
+    </span>
+  );
+}
+
+const uptimeTone = (u: number) => (u < 0.95 ? "text-status-error" : u < 0.99 ? "text-status-warning" : "text-primary-text");
+
+/** Shows 24h uptime; hover (or tap/Enter) reveals every window the API reports. */
+function UptimeBadge({ source, title }: { source: Pick<Monitor, "uptime" | "uptime24h">; title: string }) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const viaMouse = useRef(false);
+  const windows = uptimeWindows(source);
+  const hover = (next: boolean) => (e: { pointerType: string }) => {
+    if (e.pointerType !== "mouse") return;
+    viaMouse.current = true;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setOpen(next), next ? 60 : 150);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        onPointerEnter={hover(true)}
+        onPointerLeave={hover(false)}
+        onPointerDown={(e) => { viaMouse.current = e.pointerType === "mouse"; }}
+        onClick={(e) => { if (open && viaMouse.current) e.preventDefault(); }}
+        className="decoration-tertiary-text hover:text-primary-text focus-visible:ring-link cursor-help rounded-sm font-medium tabular-nums underline decoration-dotted underline-offset-4 focus-visible:ring-2 focus-visible:outline-none"
+        aria-label={`${title}: ${formatUptime(windows[0].value)} over 24 hours. Show more periods`}
+      >
+        {formatUptime(windows[0].value)}
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        sideOffset={6}
+        className="w-max min-w-40 px-2.5 py-2 text-xs shadow-[0_8px_24px_-8px_rgb(0_0_0/0.45)]"
+        onPointerEnter={hover(true)}
+        onPointerLeave={hover(false)}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
+        <p className="text-primary-text font-semibold">{title}</p>
+        <table className="mt-1 w-full tabular-nums">
+          <tbody>
+            {windows.map((w) => (
+              <tr key={w.key}>
+                <th scope="row" className="text-secondary-text py-px pr-4 text-left font-normal">{w.label}</th>
+                <td className={`py-px text-right font-medium ${w.value === null ? "text-tertiary-text" : uptimeTone(w.value)}`}>{formatUptime(w.value)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {windows.length === 1 && <p className="text-tertiary-text mt-1">More periods soon</p>}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -332,19 +455,20 @@ function GroupHeartbeat({ monitors }: { monitors: Monitor[] }) {
 }
 
 function HeartbeatBar({ beats }: { beats: Heartbeat[] }) {
+  const padded = padBeats(beats);
+  const offset = padded.length - Math.min(beats.length, padded.length);
+  const recent = beats.slice(-padded.length);
   return (
     <div className="mt-3">
       <ol className="flex h-8 flex-row-reverse flex-wrap gap-0.5 overflow-hidden" aria-label="Recent checks, newest first">
-        {padBeats(beats).reverse().map((b, i) => (
-          <Segment key={i} beat={b} />
-        ))}
+        {padded.map((b, i) => <Segment key={i} beat={b} beats={recent} index={i - offset} />).reverse()}
       </ol>
       <p className="text-quaternary-text mt-1 text-right text-[11px]">Now</p>
     </div>
   );
 }
 
-function Segment({ beat }: { beat: Heartbeat | null }) {
+function Segment({ beat, beats, index }: { beat: Heartbeat | null; beats: Heartbeat[]; index: number }) {
   if (!beat) return <li className="bg-quaternary-bg/40 h-8 w-1.5 shrink-0 rounded-[2px]" aria-label="No data" />;
   const label = `${STATUS_LABEL[beat.status]} at ${timeShort(beat.time)}, ${pingText(beat.ping)}`;
   const msg = beat.msg ? formatMsg(beat.msg) : null;
@@ -353,22 +477,41 @@ function Segment({ beat }: { beat: Heartbeat | null }) {
       <TooltipTrigger asChild>
         <li className={`h-8 w-1.5 shrink-0 rounded-[2px] transition-opacity duration-150 hover:opacity-70 motion-reduce:transition-none ${BEAT_BG[beat.status]}`} aria-label={label} />
       </TooltipTrigger>
-      <TooltipContent className="max-w-72 px-2.5 py-2">
-        <div className="flex items-center gap-2 text-xs">
-          <span className={`size-2 shrink-0 rounded-full ${BEAT_BG[beat.status]}`} aria-hidden />
-          <span className="font-semibold">{STATUS_LABEL[beat.status]}</span>
-          <time dateTime={beat.time} className="text-secondary-text ml-auto shrink-0 tabular-nums">
+      <TooltipContent sideOffset={6} className="pointer-events-none w-max max-w-56 px-2.5 py-1.5 font-normal">
+        <div className="flex items-center gap-1.5">
+          <span className={`size-1.5 shrink-0 rounded-full ${BEAT_BG[beat.status]}`} aria-hidden />
+          <span className="font-semibold">{beat.status === 1 && beat.health && beat.health !== "ok" ? <span className="capitalize">{beat.health}</span> : STATUS_LABEL[beat.status]}</span>
+          <time dateTime={beat.time} className="text-tertiary-text ml-auto pl-3 tabular-nums">
             {new Date(beat.time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
           </time>
         </div>
-        <div className="text-tertiary-text mt-1 flex items-center gap-2 text-[11px]">
-          <span>{pingText(beat.ping)}</span>
-          {beat.health && <span className="capitalize">· {beat.health}</span>}
-          {msg?.scope && <span className="truncate">· {msg.scope}</span>}
-        </div>
-        {msg && <p className="text-primary-text mt-1 max-w-64 text-xs leading-snug break-words">{msg.text}</p>}
+        <p className="text-secondary-text tabular-nums">
+          {beat.ping === null ? "No response" : `${beat.ping} ms`}
+          {beat.replicas && `, ${beat.replicas.healthy}/${beat.replicas.total} replicas`}
+        </p>
+        {beat.status !== 1 && <RunInfo beats={beats} index={index} />}
+        {msg?.text && msg.text !== "OK" && !(beat.replicas && /replicas$/.test(msg.text)) && (
+          <p className="text-secondary-text leading-snug break-words">
+            {msg.scope ? `${msg.scope}: ${msg.text}` : /^(down|degraded):\s/i.test(beat.msg) && !/replicas$/.test(msg.text) ? `Affected: ${msg.text}` : msg.text}
+          </p>
+        )}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+function RunInfo({ beats, index }: { beats: Heartbeat[]; index: number }) {
+  const run = runAt(beats, index);
+  const end = run.end ? new Date(run.end).getTime() : Date.now();
+  const span = formatDuration(end - new Date(run.start).getTime());
+  const over = run.first === 0 ? "over " : "";
+  return (
+    <p className="text-secondary-text tabular-nums">
+      {run.end ? `Lasted ${over}${span}` : `Ongoing, ${over}${span} so far`}
+      <span className="text-tertiary-text">
+        {" "}({run.end ? CLOCK.formatRange(new Date(run.start), new Date(run.end)) : `since ${timeShort(run.start)}`})
+      </span>
+    </p>
   );
 }
 
