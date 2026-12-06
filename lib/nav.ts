@@ -21,16 +21,7 @@ export const NAV: NavSection[] = [
     items: [
       item("/changelogs", { icon: "material-symbols:article-rounded", title: "Game Changelogs", description: "Latest Jailbreak updates and patch notes" }),
       item("/changelogs/timeline", { icon: "material-symbols:schedule-rounded", title: "Timeline", description: "A simplified tree view of every update at a glance" }),
-    ],
-  },
-  {
-    id: "seasons",
-    title: "Seasons",
-    icon: "material-symbols:layers-rounded",
-    items: [
       item("/seasons", { icon: "material-symbols:layers-rounded", title: "Browse Seasons", description: "Explore all game seasons and rewards" }),
-      item("/seasons/leaderboard", { icon: "material-symbols:leaderboard-rounded", title: "Season Leaderboard", description: "See top-ranked players this season" }),
-      item("/seasons/contracts", { icon: "material-symbols:task-alt-rounded", title: "Weekly Contracts", description: "Check this week's contracts and plan ahead without launching the game", wide: true }),
     ],
   },
   {
@@ -55,7 +46,6 @@ export const NAV: NavSection[] = [
       item("/inventories", { icon: "material-symbols:inventory-2-rounded", title: "Inventory Checker", description: "View any player's full inventory and net worth" }),
       item("/og", { icon: "material-symbols:fingerprint-rounded", title: "OG Finder", description: "Discover who holds the rarest original items" }),
       item("/dupes", { icon: "material-symbols:content-copy-rounded", title: "Dupe Finder", description: "Check if items are duped before you trade" }),
-      item("/seasons/will-i-make-it", { icon: "material-symbols:trending-up-rounded", title: "Will I Make It", description: "Enter your level and XP to see if you'll hit level 10 before the season ends" }),
       item("/hyperchrome-pity", { icon: "material-symbols:percent-rounded", title: "Hyperchrome Pity", description: "Estimate robberies until your next Hyperchrome level", wide: true }),
     ],
   },

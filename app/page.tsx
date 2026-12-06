@@ -113,7 +113,7 @@ export default function StatusPage() {
       <header className="mb-8 flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="page-heading">Jailbreak Changelogs Status</h1>
-          <p className="text-secondary-text mt-1 text-sm">Live health of our services, checked about every minute.</p>
+          <p className="text-secondary-text mt-1 text-base sm:text-lg">Live health of our services, checked about every minute.</p>
         </div>
         <div className="text-tertiary-text text-right text-xs" aria-live="polite">
           {updatedAt !== null && <LastUpdated at={updatedAt} />}
